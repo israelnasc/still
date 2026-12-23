@@ -31,7 +31,7 @@ namespace Still
                 using (var p = new Pen(Color.FromArgb(0, 55, 194), 4)) e.Graphics.DrawRectangle(p, 2, 2, frame.Width - 4, frame.Height - 4);
                 Rectangle r = new Rectangle(3, 3, frame.Width - 6, 28);
                 using (var b = new LinearGradientBrush(r, Color.FromArgb(60, 148, 255), Color.FromArgb(0, 75, 224), LinearGradientMode.Vertical)) e.Graphics.FillRectangle(b, r);
-                using (Font f = Xp.Font(10, FontStyle.Bold)) TextRenderer.DrawText(e.Graphics, preview ? "Still - Lock screen preview" : "Still - Timer running", f, new Rectangle(15, 6, frame.Width - 30, 23), Color.White, TextFormatFlags.VerticalCenter);
+                using (Font f = Xp.CaptionFont()) TextRenderer.DrawText(e.Graphics, preview ? "Still - Lock screen preview" : "Still - Timer running", f, new Rectangle(15, 6, frame.Width - 30, 23), Color.White, TextFormatFlags.VerticalCenter);
             };
             Controls.Add(frame);
             heading = Xp.Label(session.Mode == "break" ? "This computer is taking a break." : "This program is taking a break.", 15, FontStyle.Bold); heading.TextAlign = ContentAlignment.MiddleCenter; heading.ForeColor = Xp.Navy; heading.SetBounds(22, 57, 636, 37); frame.Controls.Add(heading);

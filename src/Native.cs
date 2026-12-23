@@ -50,6 +50,28 @@ namespace Still
                 else if (String.Equals(current, command, StringComparison.OrdinalIgnoreCase)) key.DeleteValue("Still", false);
             }
         }
+        public static Bitmap AppLogo
+        {
+            get
+            {
+                using (var stream = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream("Still.AppLogo"))
+                {
+                    if (stream == null) { using (Icon fallback = AppIcon) return fallback.ToBitmap(); }
+                    using (Image source = Image.FromStream(stream))
+                    {
+                        var bitmap = new Bitmap(48, 48, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+                        using (Graphics graphics = Graphics.FromImage(bitmap))
+                        {
+                            graphics.Clear(Color.Transparent);
+                            graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                            graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                            graphics.DrawImage(source, new Rectangle(0, 0, 48, 48));
+                        }
+                        return bitmap;
+                    }
+                }
+            }
+        }
         public static Icon AppIcon
         {
             get

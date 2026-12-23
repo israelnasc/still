@@ -1,5 +1,7 @@
 """Still's XP-era icon, drawn from editable shapes without external assets."""
 from pathlib import Path
+from io import BytesIO
+import struct
 from PIL import Image, ImageDraw, ImageFilter
 
 root = Path(__file__).resolve().parent
@@ -52,5 +54,26 @@ for y in (28, 207):
 
 image = image.resize((256,256), Image.Resampling.LANCZOS)
 image.save(root / 'still-icon.png')
-image.save(root / 'still.ico', sizes=[(16,16),(20,20),(24,24),(32,32),(40,40),(48,48),(64,64),(128,128),(256,256)])
+# Legacy icon frames must be DIBs: .NET Framework's Icon.ToBitmap can misdecode
+# PNG-compressed small frames. Keep PNG compression only for large Explorer sizes.
+frames = []
+for size in (16, 20, 24, 32, 40, 48, 64, 128, 256):
+    frame = image.resize((size, size), Image.Resampling.LANCZOS)
+    buffer = BytesIO()
+    if size <= 64:
+        frame.save(buffer, format='ICO', sizes=[(size, size)], bitmap_format='bmp')
+        ico = buffer.getvalue()
+        length, offset = struct.unpack_from('<II', ico, 14)
+        payload = ico[offset:offset + length]
+    else:
+        frame.save(buffer, format='PNG')
+        payload = buffer.getvalue()
+    frames.append((size, payload))
+header = struct.pack('<HHH', 0, 1, len(frames))
+entries = []
+offset = 6 + 16 * len(frames)
+for size, payload in frames:
+    entries.append(struct.pack('<BBBBHHII', size % 256, size % 256, 0, 0, 1, 32, len(payload), offset))
+    offset += len(payload)
+(root / 'still.ico').write_bytes(header + b''.join(entries) + b''.join(payload for _, payload in frames))
 image.resize((48,48), Image.Resampling.LANCZOS).save(root / 'artifacts' / 'icon-preview.png')

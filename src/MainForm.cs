@@ -42,9 +42,9 @@ namespace Still
             Text = "Still - Focus Timer"; ClientSize = new Size(900, 690); AllowMaximize = false;
             MaximizeBox = false; Font = Xp.Font(9, FontStyle.Regular);
             Panel banner = new Panel { BackColor = Color.White }; banner.SetBounds(4, 34, 892, 78); Controls.Add(banner);
-            PictureBox picture = bannerPicture; using (Icon logo = Native.AppIcon) picture.Image = logo.ToBitmap(); picture.SizeMode = PictureBoxSizeMode.CenterImage; picture.SetBounds(21, 14, 54, 48); banner.Controls.Add(picture);
-            Label name = Xp.Label("Still", 19, FontStyle.Bold); name.ForeColor = Xp.Navy; name.SetBounds(92, 10, 730, 35); banner.Controls.Add(name);
-            Label subtitle = Xp.Label("Focus timer", 9, FontStyle.Regular); subtitle.SetBounds(94, 49, 500, 24); banner.Controls.Add(subtitle);
+            PictureBox picture = bannerPicture; picture.Image = Native.AppLogo; picture.SizeMode = PictureBoxSizeMode.CenterImage; picture.SetBounds(21, 14, 54, 48); banner.Controls.Add(picture);
+            Label name = Xp.Label("Still", 12, FontStyle.Bold); name.ForeColor = Xp.Navy; name.SetBounds(92, 17, 650, 26); banner.Controls.Add(name);
+            Label subtitle = Xp.Label("Focus timer", 9, FontStyle.Regular); subtitle.SetBounds(94, 46, 500, 24); banner.Controls.Add(subtitle);
             dark.Text = "Dark"; dark.AccessibleName = "Dark theme"; dark.SetBounds(710, 24, 90, 28); banner.Controls.Add(dark);
             XpButton help = Xp.Button("?", ShowHelp); help.AccessibleName = "Instructions"; help.Font = Xp.Font(12, FontStyle.Bold); help.SetBounds(818, 20, 35, 32); banner.Controls.Add(help);
             KeyPreview = true; KeyDown += delegate(object sender, KeyEventArgs e) { if (e.KeyCode == Keys.F1) { ShowHelp(sender, EventArgs.Empty); e.Handled = true; } };
@@ -114,7 +114,7 @@ namespace Still
             Label rules = Xp.Label("One full session earns one day. Extra sessions cannot earn extra days.\r\nThe minimum rises the day after you finish five days at a level.\r\nMissed days pause progress. Ending early earns no day.\r\nClosed-app and sleep time can finish a timer, but cannot earn practice credit.\r\nBoth timer modes count. Choose the programs that actually distract you.", 9, FontStyle.Regular); rules.SetBounds(28, 301, 790, 102); planPage.Controls.Add(rules);
             Label evidence = Xp.Label("This schedule is a practical design choice, not a clinically proven dose.\r\nResearch supports planning, clear goals and reducing distractions. See RESEARCH.md.", 8.25f, FontStyle.Regular); evidence.ForeColor = Xp.Muted; evidence.SetBounds(28, 421, 790, 42); planPage.Controls.Add(evidence);
             modeHint.Visible = false; explain.Visible = false; startupHint.Visible = false; previewHint.Visible = false; rules.Visible = false; evidence.Visible = false;
-            about.Text = "Still 1.0.2";
+            about.Text = "Still 1.0.3";
 
             status = Xp.Label("Ready.", 8.25f, FontStyle.Regular); status.BorderStyle = BorderStyle.Fixed3D; status.SetBounds(8, 652, 884, 27); status.TextAlign = ContentAlignment.MiddleLeft; Controls.Add(status);
             ContextMenuStrip menu = new ContextMenuStrip { Font = Xp.Font(9, FontStyle.Regular), BackColor = Xp.Face, Renderer = new ToolStripSystemRenderer() }; menu.Items.Add("Show timer", null, delegate { ShowDashboard(); });
@@ -340,6 +340,21 @@ namespace Still
         internal void CaptureSmokeScreens(string directory)
         {
             Directory.CreateDirectory(directory);
+            // Regression: PNG-compressed ICO conversion previously produced random pixels.
+            // Force resource cleanup, then check the rendered logo's distinct sand/glass colours.
+            GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
+            Bitmap logo = bannerPicture.Image as Bitmap;
+            if (logo == null || logo.Width != 48 || logo.Height != 48 || logo.GetPixel(0, 0).A != 0) throw new InvalidOperationException("Banner logo has invalid dimensions or transparency.");
+            foreach (Point logoPoint in new[] { new Point(24, 16), new Point(23, 17), new Point(25, 17), new Point(24, 36), new Point(23, 35), new Point(25, 35) })
+            {
+                Color pixel = logo.GetPixel(logoPoint.X, logoPoint.Y);
+                if (pixel.A < 240 || pixel.R < 200 || pixel.G < 130 || pixel.G > 220 || pixel.B > 120) throw new InvalidOperationException("Banner hourglass sand pixels are corrupted.");
+            }
+            foreach (Point logoPoint in new[] { new Point(24, 8), new Point(12, 8) })
+            {
+                Color pixel = logo.GetPixel(logoPoint.X, logoPoint.Y);
+                if (pixel.A < 240 || pixel.B < 180 || pixel.B <= pixel.R + 70) throw new InvalidOperationException("Banner hourglass frame pixels are corrupted.");
+            }
             foreach (TabPage page in new[] { timerPage, historyPage, optionsPage, planPage })
             {
                 tabs.SelectedTab = page; Application.DoEvents();

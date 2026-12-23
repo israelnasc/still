@@ -48,6 +48,7 @@ namespace Still
         public static readonly Color Blue = Color.FromArgb(0, 84, 227);
         public static readonly Color Navy = Color.FromArgb(0, 51, 102);
         public static readonly Color Muted = Color.FromArgb(90, 90, 80);
+        public static Font CaptionFont() { return new Font("Trebuchet MS", 10, FontStyle.Bold, GraphicsUnit.Point); }
         public static Font Font(float size, FontStyle style) { return new Font("Tahoma", size, style, GraphicsUnit.Point); }
         public static Label Label(string text, float size, FontStyle style)
         {
@@ -184,6 +185,7 @@ namespace Still
     internal class XpForm : Form
     {
         readonly Icon ownedIcon;
+        readonly Font captionFont = Xp.CaptionFont();
         public bool AllowMinimize = true;
         public bool AllowMaximize = true;
         bool hotClose;
@@ -199,7 +201,7 @@ namespace Still
         {
             bool release = disposing && !IsDisposed;
             base.Dispose(disposing);
-            if (release && ownedIcon != null) ownedIcon.Dispose();
+            if (release) { if (ownedIcon != null) ownedIcon.Dispose(); captionFont.Dispose(); }
         }
         Rectangle CloseRectangle { get { return new Rectangle(Width - 31, 5, 24, 24); } }
         Rectangle MaxRectangle { get { return new Rectangle(Width - 58, 5, 24, 24); } }
@@ -212,7 +214,7 @@ namespace Still
             using (var gradient = new LinearGradientBrush(title, Color.FromArgb(60, 148, 255), Color.FromArgb(0, 75, 224), LinearGradientMode.Vertical)) e.Graphics.FillRectangle(gradient, title);
             using (var pen = new Pen(Color.FromArgb(112, 180, 255))) e.Graphics.DrawLine(pen, 8, 3, Width - 8, 3);
             if (Icon != null) e.Graphics.DrawIcon(Icon, new Rectangle(9, 9, 16, 16));
-            using (Font f = Xp.Font(10, FontStyle.Bold)) TextRenderer.DrawText(e.Graphics, Text, f, new Rectangle(31, 6, Math.Max(1, Width - 145), 24), Color.White, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+            TextRenderer.DrawText(e.Graphics, Text, captionFont, new Rectangle(31, 6, Math.Max(1, Width - 145), 24), Color.White, TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
             DrawTitleButton(e.Graphics, CloseRectangle, true, "x");
             if (AllowMaximize) DrawTitleButton(e.Graphics, MaxRectangle, false, "box");
             if (AllowMinimize) DrawTitleButton(e.Graphics, MinRectangle, false, "min");
