@@ -114,7 +114,7 @@ namespace Still
             Label rules = Xp.Label("One full session earns one day. Extra sessions cannot earn extra days.\r\nThe minimum rises the day after you finish five days at a level.\r\nMissed days pause progress. Ending early earns no day.\r\nClosed-app and sleep time can finish a timer, but cannot earn practice credit.\r\nBoth timer modes count. Choose the programs that actually distract you.", 9, FontStyle.Regular); rules.SetBounds(28, 301, 790, 102); planPage.Controls.Add(rules);
             Label evidence = Xp.Label("This schedule is a practical design choice, not a clinically proven dose.\r\nResearch supports planning, clear goals and reducing distractions. See RESEARCH.md.", 8.25f, FontStyle.Regular); evidence.ForeColor = Xp.Muted; evidence.SetBounds(28, 421, 790, 42); planPage.Controls.Add(evidence);
             modeHint.Visible = false; explain.Visible = false; startupHint.Visible = false; previewHint.Visible = false; rules.Visible = false; evidence.Visible = false;
-            about.Text = "Still 1.0.1";
+            about.Text = "Still 1.0.2";
 
             status = Xp.Label("Ready.", 8.25f, FontStyle.Regular); status.BorderStyle = BorderStyle.Fixed3D; status.SetBounds(8, 652, 884, 27); status.TextAlign = ContentAlignment.MiddleLeft; Controls.Add(status);
             ContextMenuStrip menu = new ContextMenuStrip { Font = Xp.Font(9, FontStyle.Regular), BackColor = Xp.Face, Renderer = new ToolStripSystemRenderer() }; menu.Items.Add("Show timer", null, delegate { ShowDashboard(); });

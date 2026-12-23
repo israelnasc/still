@@ -47,6 +47,7 @@ namespace Still
         }
         void AddRule(AppRule rule)
         {
+            if (rule != null) rule.Name = DataLimits.DisplayName(rule.Name);
             if (rule == null || !RuleSafety.IsAllowed(rule.ProcessName) || all.Any(a => String.Equals(a.ProcessName, rule.ProcessName, StringComparison.OrdinalIgnoreCase))) return;
             all.Add(rule);
         }
@@ -85,7 +86,8 @@ namespace Still
                 {
                     string processName = Path.GetFileNameWithoutExtension(path);
                     if (!RuleSafety.IsAllowed(processName)) { MessageBox.Show(this, "Windows security and essential system programs cannot be added.", "Still", MessageBoxButtons.OK, MessageBoxIcon.Information); continue; }
-                    string name = FileVersionInfo.GetVersionInfo(path).ProductName;
+                    string name = processName;
+                    try { name = FileVersionInfo.GetVersionInfo(path).ProductName; } catch (IOException) { } catch (System.ComponentModel.Win32Exception) { } catch (UnauthorizedAccessException) { }
                     AddRule(new AppRule { Name = String.IsNullOrWhiteSpace(name) ? processName : name, ProcessName = processName, Path = path }); selected.Add(processName);
                 }
                 search.Text = ""; RefreshList();

@@ -8,8 +8,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Still - Focus Timer")]
 [assembly: AssemblyDescription("Local Windows productivity timer with a Windows XP-style interface")]
-[assembly: AssemblyVersion("1.0.1.0")]
-[assembly: AssemblyFileVersion("1.0.1.0")]
+[assembly: AssemblyVersion("1.0.2.0")]
+[assembly: AssemblyFileVersion("1.0.2.0")]
 
 namespace Still
 {
@@ -37,9 +37,17 @@ namespace Still
                     Native.PostMessage(new IntPtr(0xffff), Native.ShowMessage, IntPtr.Zero, IntPtr.Zero);
                     return 0;
                 }
+                bool smokePathsValidated = false;
                 try
                 {
+                    if (smoke)
+                    {
+                        if (String.IsNullOrWhiteSpace(captures)) captures = Path.Combine(directory, "screenshots");
+                        TestPathSafety.Validate(directory, captures, Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Still"));
+                        smokePathsValidated = true;
+                    }
                     var store = new StateStore(directory);
+                    store.SecureExistingStorage();
                     var engine = new SessionEngine(store, delegate { return DateTime.UtcNow; });
                     engine.ObserveExpiry();
                     if (background && !engine.IsActive && !smoke) { Native.UpdateStartup(false, false); return 0; }
@@ -67,7 +75,7 @@ namespace Still
                 }
                 catch (Exception error)
                 {
-                    if (smoke) { Directory.CreateDirectory(directory); File.WriteAllText(Path.Combine(directory, "startup-error.txt"), error.ToString()); return 2; }
+                    if (smoke) { if (smokePathsValidated) { Directory.CreateDirectory(directory); File.WriteAllText(Path.Combine(directory, "startup-error.txt"), error.ToString()); } return 2; }
                     try { Native.UpdateStartup(false, false); } catch { }
                     MessageBox.Show(error.Message + "\r\n\r\nStill has closed and released its lock screens. Your saved data has been left in place.", "Still - Could not continue", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return 1;

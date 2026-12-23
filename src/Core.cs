@@ -6,9 +6,43 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Xml;
 
 namespace Still
 {
+    public static class DataLimits
+    {
+        public static void Text(string value, int maximum, string field)
+        {
+            if (value != null && value.Length > maximum) throw new SerializationException(field + " is too long.");
+        }
+        public static void Rules(List<AppRule> rules)
+        {
+            if (rules == null) return;
+            if (rules.Count > 128) throw new SerializationException("Too many selected programs.");
+            foreach (AppRule rule in rules.Where(r => r != null)) { Text(rule.Name, 256, "Program name"); Text(rule.ProcessName, 260, "Process name"); Text(rule.Path, 4096, "Program path"); }
+        }
+        public static string DisplayName(string value) { value = value ?? ""; return value.Length <= 256 ? value : value.Substring(0, 256); }
+    }
+
+    public static class TestPathSafety
+    {
+        public static void Validate(string data, string captures, string production)
+        {
+            string normal = Path.GetFullPath(production).TrimEnd(Path.DirectorySeparatorChar);
+            foreach (string path in new[] { data, captures })
+            {
+                string full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar);
+                if (full == Path.GetPathRoot(full).TrimEnd(Path.DirectorySeparatorChar) || full.StartsWith(@"\\")) throw new IOException("Choose a dedicated local test folder.");
+                if (String.Equals(full, normal, StringComparison.OrdinalIgnoreCase) || full.StartsWith(normal + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || normal.StartsWith(full + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) throw new IOException("Test folders must be separate from your real Still data.");
+                DirectoryInfo item = new DirectoryInfo(full);
+                while (item != null) { if (item.Exists && (item.Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException("Linked test folders are not supported."); item = item.Parent; }
+            }
+        }
+    }
+
     [DataContract]
     public sealed class AppRule
     {
@@ -34,6 +68,7 @@ namespace Still
         }
         public void Normalize()
         {
+            DataLimits.Text(Intention, 120, "Reminder"); DataLimits.Rules(Apps);
             Minutes = Math.Max(1, Math.Min(1440, Minutes));
             if (Mode != "apps") Mode = "break";
             if (Apps == null) Apps = new List<AppRule>();
@@ -92,6 +127,10 @@ namespace Still
         }
         public void Normalize()
         {
+            if (Version != 0 && Version != 1) throw new SerializationException("This saved state uses an unsupported version.");
+            DataLimits.Text(LastPracticeDate, 10, "Practice date");
+            DateTime date;
+            if (!String.IsNullOrEmpty(LastPracticeDate) && !DateTime.TryParseExact(LastPracticeDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out date)) throw new SerializationException("The practice date is invalid.");
             if (Settings == null) Settings = Preferences.Defaults();
             PracticeDays = Math.Max(0, Math.Min(100000, PracticeDays));
             Settings.Normalize();
@@ -99,15 +138,19 @@ namespace Still
             if (History.Any(h => h == null || h.StartedUtcTicks <= 0 || h.StartedUtcTicks > DateTime.MaxValue.Ticks || h.FinishedUtcTicks <= 0 || h.FinishedUtcTicks > DateTime.MaxValue.Ticks || h.PlannedSeconds < 1 || h.PlannedSeconds > 86400 || h.ProtectedSeconds < 0 || h.ProtectedSeconds > h.PlannedSeconds))
                 throw new SerializationException("The saved history is invalid.");
             if (History.Count > MaxHistoryEntries) History = History.Take(MaxHistoryEntries).ToList();
+            foreach (HistoryEntry entry in History) { DataLimits.Text(entry.SessionId, 64, "Session identifier"); DataLimits.Text(entry.Intention, 120, "Reminder"); DataLimits.Text(entry.ExitReason, 300, "Exit reason"); }
             if (Active != null)
             {
+                if (String.IsNullOrWhiteSpace(Active.Id)) throw new SerializationException("The saved timer identifier is missing.");
+                DataLimits.Text(Active.Id, 64, "Session identifier"); DataLimits.Text(Active.Intention, 120, "Reminder"); DataLimits.Rules(Active.Apps);
                 if (Active.DurationSeconds < 1 || Active.DurationSeconds > 86400 || Active.StartedUtcTicks <= 0 || Active.StartedUtcTicks > DateTime.MaxValue.Ticks || Active.EndsUtcTicks <= Active.StartedUtcTicks || Active.EndsUtcTicks > DateTime.MaxValue.Ticks || Active.EndsUtcTicks - Active.StartedUtcTicks != (long)Active.DurationSeconds * TimeSpan.TicksPerSecond)
                     throw new SerializationException("The saved timer is invalid.");
                 if (Double.IsNaN(Active.ObservedSeconds) || Double.IsInfinity(Active.ObservedSeconds)) Active.ObservedSeconds = 0;
                 Active.ObservedSeconds = Math.Max(0, Math.Min(Active.DurationSeconds, Active.ObservedSeconds));
-                if (Active.Mode != "apps") Active.Mode = "break";
+                if (Active.Mode != "apps" && Active.Mode != "break") throw new SerializationException("The saved timer mode is invalid.");
                 if (Active.Apps == null) Active.Apps = new List<AppRule>();
                 Active.Apps = Active.Apps.Where(a => a != null && RuleSafety.IsAllowed(a.ProcessName)).ToList();
+                if (Active.Mode == "apps" && Active.Apps.Count == 0) throw new SerializationException("The saved program timer has no valid targets.");
             }
         }
     }
@@ -141,9 +184,31 @@ namespace Still
         public string DirectoryPath { get; private set; }
         public string StatePath { get { return System.IO.Path.Combine(DirectoryPath, "state.json"); } }
         public bool RecoveredBackup { get; private set; }
-        public StateStore(string directory) { DirectoryPath = directory; }
+        public StateStore(string directory) { DirectoryPath = Path.GetFullPath(directory); }
+        static void RejectLink(string path)
+        {
+            try { if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0) throw new IOException("Linked state files or directories are not supported."); }
+            catch (FileNotFoundException) { } catch (DirectoryNotFoundException) { }
+        }
+        void CheckPaths() { RejectLink(DirectoryPath); RejectLink(StatePath); RejectLink(StatePath + ".bak"); }
+        static SecurityIdentifier[] TrustedSids() { return new[] { WindowsIdentity.GetCurrent().User, new SecurityIdentifier("S-1-5-18"), new SecurityIdentifier("S-1-5-32-544") }; }
+        public void SecureExistingStorage()
+        {
+            CheckPaths();
+            if (!Directory.Exists(DirectoryPath)) return;
+            var acl = new DirectorySecurity(); acl.SetAccessRuleProtection(true, false);
+            foreach (SecurityIdentifier sid in TrustedSids()) acl.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
+            Directory.SetAccessControl(DirectoryPath, acl);
+            foreach (string path in new[] { StatePath, StatePath + ".bak" }) if (File.Exists(path))
+            {
+                var fileAcl = new FileSecurity(); fileAcl.SetAccessRuleProtection(true, false);
+                foreach (SecurityIdentifier sid in TrustedSids()) fileAcl.AddAccessRule(new FileSystemAccessRule(sid, FileSystemRights.FullControl, AccessControlType.Allow));
+                File.SetAccessControl(path, fileAcl);
+            }
+        }
         public AppState Load()
         {
+            CheckPaths();
             if (!File.Exists(StatePath))
             {
                 if (!File.Exists(StatePath + ".bak")) return AppState.New();
@@ -166,7 +231,9 @@ namespace Still
             using (var stream = File.OpenRead(path))
             {
                 if (stream.Length > 4 * 1024 * 1024) throw new SerializationException("The saved state is too large.");
-                var state = (AppState)new DataContractJsonSerializer(typeof(AppState)).ReadObject(stream);
+                var quotas = new XmlDictionaryReaderQuotas { MaxDepth = 16, MaxStringContentLength = 8192, MaxArrayLength = 8192 };
+                AppState state;
+                using (var reader = JsonReaderWriterFactory.CreateJsonReader(stream, quotas)) state = (AppState)new DataContractJsonSerializer(typeof(AppState)).ReadObject(reader);
                 if (state == null) throw new SerializationException("Empty state.");
                 state.Normalize();
                 return state;
@@ -174,13 +241,16 @@ namespace Still
         }
         public void Save(AppState state)
         {
+            CheckPaths();
             Directory.CreateDirectory(DirectoryPath);
+            SecureExistingStorage();
             string temp = StatePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
                 using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
                     new DataContractJsonSerializer(typeof(AppState)).WriteObject(stream, state);
+                    if (stream.Length > 4 * 1024 * 1024) throw new IOException("The saved state exceeds its size limit. Existing data was preserved.");
                     stream.Flush(true);
                 }
                 if (File.Exists(StatePath)) File.Replace(temp, StatePath, StatePath + ".bak", true);
@@ -242,7 +312,9 @@ namespace Still
             if (seconds < 1 || seconds > 86400) throw new ArgumentOutOfRangeException("seconds");
             if (progression && seconds < MinimumMinutes * 60) throw new InvalidOperationException("Your current level requires at least " + MinimumMinutes + " minutes. Shorter timers are unavailable.");
             if (mode != "apps" && mode != "break") throw new ArgumentException("Unknown timer mode.");
-            var apps = (rules ?? new AppRule[0]).Where(a => a != null && RuleSafety.IsAllowed(a.ProcessName)).GroupBy(a => a.ProcessName, StringComparer.OrdinalIgnoreCase).Select(g => new AppRule { Name = g.First().Name, ProcessName = g.First().ProcessName, Path = g.First().Path }).ToList();
+            DataLimits.Text(intention, 120, "Reminder");
+            var input = (rules ?? new AppRule[0]).Take(129).ToList(); DataLimits.Rules(input);
+            var apps = input.Where(a => a != null && RuleSafety.IsAllowed(a.ProcessName)).GroupBy(a => a.ProcessName, StringComparer.OrdinalIgnoreCase).Select(g => new AppRule { Name = g.First().Name, ProcessName = g.First().ProcessName, Path = g.First().Path }).ToList();
             if (mode == "apps" && apps.Count == 0) throw new InvalidOperationException("Choose at least one distracting app first.");
             DateTime now = clock().ToUniversalTime();
             State.Active = new Session { Id = Guid.NewGuid().ToString("N"), StartedUtcTicks = now.Ticks, EndsUtcTicks = now.AddSeconds(seconds).Ticks, DurationSeconds = seconds, Mode = mode, Intention = (intention ?? "").Trim(), Apps = apps };
@@ -261,6 +333,7 @@ namespace Still
             if (!IsActive) return;
             if (RemainingSeconds == 0) { Finish(true, ""); return; }
             if (String.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 8) throw new ArgumentException("Write a short reason before ending early.");
+            DataLimits.Text(reason, 300, "Exit reason");
             Finish(false, reason.Trim());
         }
         void Finish(bool completed, string reason)

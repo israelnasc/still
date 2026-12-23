@@ -58,6 +58,8 @@ The `--smoke-test --data-dir <isolated-folder> --screenshots <output-folder>` op
 
 See [AUDIT.md](AUDIT.md) for the code review, measured resource use, tests, and remaining limits. The app runs with your normal Windows privileges, has no network client, and leaves Windows security controls accessible. It is not digitally signed or independently certified.
 
+Version 1.0.2 adds a dedicated [security review](SECURITY-REVIEW.md) and [security policy](SECURITY.md). The installer requires a dedicated local folder, checks its ancestors, and grants access only to your account, SYSTEM, and Administrators. Installation paths containing junctions or symlinks are refused. Saved data receives the same private permissions; test-mode paths cannot overlap real user data. Untrusted saved strings, arrays, and nesting are bounded. Run `tests\InstallSecurityTests.ps1` on Windows with a writable D: drive for isolated installer-permission tests.
+
 History keeps the most recent 1,000 sessions; lifetime practice progress is stored separately. Corrupt settings are checked before overlays are created. Unexpected UI errors release the overlays and stop automatic startup for that failed run. A monotonic elapsed-time limit prevents a backward system-clock adjustment from indefinitely prolonging a running timer.
 
 To check UI-error cleanup in isolation, run `artifacts\build\Still.IntegrationTests.exe --crash-probe artifacts\crash-test`. Like the other tests, this uses off-screen passive windows and never locks your real desktop.
