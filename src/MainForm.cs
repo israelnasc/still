@@ -43,7 +43,7 @@ namespace Still
             MaximizeBox = false; Font = Xp.Font(9, FontStyle.Regular);
             Panel banner = new Panel { BackColor = Color.White }; banner.SetBounds(4, 34, 892, 78); Controls.Add(banner);
             PictureBox picture = bannerPicture; picture.Image = Native.AppLogo; picture.SizeMode = PictureBoxSizeMode.CenterImage; picture.SetBounds(21, 14, 54, 48); banner.Controls.Add(picture);
-            Label name = Xp.Label("Still", 12, FontStyle.Bold); name.ForeColor = Xp.Navy; name.SetBounds(92, 17, 650, 26); banner.Controls.Add(name);
+            Label name = Xp.Label("Still", 12, FontStyle.Bold); name.ForeColor = Xp.Navy; name.SetBounds(92, 17, 580, 26); banner.Controls.Add(name);
             Label subtitle = Xp.Label("Focus timer", 9, FontStyle.Regular); subtitle.SetBounds(94, 46, 500, 24); banner.Controls.Add(subtitle);
             dark.Text = "Dark"; dark.AccessibleName = "Dark theme"; dark.SetBounds(710, 24, 90, 28); banner.Controls.Add(dark);
             XpButton help = Xp.Button("?", ShowHelp); help.AccessibleName = "Instructions"; help.Font = Xp.Font(12, FontStyle.Bold); help.SetBounds(818, 20, 35, 32); banner.Controls.Add(help);
@@ -114,7 +114,7 @@ namespace Still
             Label rules = Xp.Label("One full session earns one day. Extra sessions cannot earn extra days.\r\nThe minimum rises the day after you finish five days at a level.\r\nMissed days pause progress. Ending early earns no day.\r\nClosed-app and sleep time can finish a timer, but cannot earn practice credit.\r\nBoth timer modes count. Choose the programs that actually distract you.", 9, FontStyle.Regular); rules.SetBounds(28, 301, 790, 102); planPage.Controls.Add(rules);
             Label evidence = Xp.Label("This schedule is a practical design choice, not a clinically proven dose.\r\nResearch supports planning, clear goals and reducing distractions. See RESEARCH.md.", 8.25f, FontStyle.Regular); evidence.ForeColor = Xp.Muted; evidence.SetBounds(28, 421, 790, 42); planPage.Controls.Add(evidence);
             modeHint.Visible = false; explain.Visible = false; startupHint.Visible = false; previewHint.Visible = false; rules.Visible = false; evidence.Visible = false;
-            about.Text = "Still 1.0.3";
+            about.Text = "Still 1.0.4";
 
             status = Xp.Label("Ready.", 8.25f, FontStyle.Regular); status.BorderStyle = BorderStyle.Fixed3D; status.SetBounds(8, 652, 884, 27); status.TextAlign = ContentAlignment.MiddleLeft; Controls.Add(status);
             ContextMenuStrip menu = new ContextMenuStrip { Font = Xp.Font(9, FontStyle.Regular), BackColor = Xp.Face, Renderer = new ToolStripSystemRenderer() }; menu.Items.Add("Show timer", null, delegate { ShowDashboard(); });
@@ -340,6 +340,10 @@ namespace Still
         internal void CaptureSmokeScreens(string directory)
         {
             Directory.CreateDirectory(directory);
+            Control banner = bannerPicture.Parent;
+            foreach (Label label in banner.Controls.OfType<Label>())
+                foreach (ButtonBase action in banner.Controls.OfType<ButtonBase>())
+                    if (label.Visible && action.Visible && label.Bounds.IntersectsWith(action.Bounds)) throw new InvalidOperationException("A banner label overlaps an interactive control.");
             // Regression: PNG-compressed ICO conversion previously produced random pixels.
             // Force resource cleanup, then check the rendered logo's distinct sand/glass colours.
             GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect();
