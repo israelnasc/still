@@ -1,0 +1,269 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.Serialization;
+using System.Runtime.Serialization.Json;
+
+namespace Still
+{
+    [DataContract]
+    public sealed class AppRule
+    {
+        [DataMember] public string Name { get; set; }
+        [DataMember] public string ProcessName { get; set; }
+        [DataMember] public string Path { get; set; }
+        public override string ToString() { return Name ?? ProcessName ?? "Application"; }
+    }
+
+    [DataContract]
+    public sealed class Preferences
+    {
+        [DataMember] public int Minutes { get; set; }
+        [DataMember] public string Mode { get; set; }
+        [DataMember] public string Intention { get; set; }
+        [DataMember] public bool ResumeAtSignIn { get; set; }
+        [DataMember] public bool PlaySound { get; set; }
+        [DataMember] public bool DarkMode { get; set; }
+        [DataMember] public List<AppRule> Apps { get; set; }
+        public static Preferences Defaults()
+        {
+            return new Preferences { Minutes = 10, Mode = "break", Intention = "", ResumeAtSignIn = true, PlaySound = false, Apps = new List<AppRule>() };
+        }
+        public void Normalize()
+        {
+            Minutes = Math.Max(1, Math.Min(1440, Minutes));
+            if (Mode != "apps") Mode = "break";
+            if (Apps == null) Apps = new List<AppRule>();
+            Apps = Apps.Where(a => a != null && RuleSafety.IsAllowed(a.ProcessName)).GroupBy(a => a.ProcessName, StringComparer.OrdinalIgnoreCase).Select(g => g.First()).ToList();
+            Intention = Intention ?? "";
+        }
+    }
+
+    [DataContract]
+    public sealed class Session
+    {
+        [DataMember] public double ObservedSeconds { get; set; }
+        [DataMember] public string Id { get; set; }
+        [DataMember] public long StartedUtcTicks { get; set; }
+        [DataMember] public long EndsUtcTicks { get; set; }
+        [DataMember] public int DurationSeconds { get; set; }
+        [DataMember] public string Mode { get; set; }
+        [DataMember] public string Intention { get; set; }
+        [DataMember] public List<AppRule> Apps { get; set; }
+        public int RemainingSeconds(DateTime utcNow)
+        {
+            return (int)Math.Max(0, Math.Min(DurationSeconds, Math.Ceiling((EndsUtcTicks - utcNow.ToUniversalTime().Ticks) / (double)TimeSpan.TicksPerSecond)));
+        }
+        public bool Expired(DateTime utcNow) { return RemainingSeconds(utcNow) == 0; }
+        public DateTime EndsLocal { get { return new DateTime(EndsUtcTicks, DateTimeKind.Utc).ToLocalTime(); } }
+    }
+
+    [DataContract]
+    public sealed class HistoryEntry
+    {
+        [DataMember] public bool EarnedDay { get; set; }
+        [DataMember] public string SessionId { get; set; }
+        [DataMember] public long StartedUtcTicks { get; set; }
+        [DataMember] public long FinishedUtcTicks { get; set; }
+        [DataMember] public int PlannedSeconds { get; set; }
+        [DataMember] public int ProtectedSeconds { get; set; }
+        [DataMember] public string Mode { get; set; }
+        [DataMember] public string Intention { get; set; }
+        [DataMember] public bool Completed { get; set; }
+        [DataMember] public string ExitReason { get; set; }
+    }
+
+    [DataContract]
+    public sealed class AppState
+    {
+        [DataMember] public int PracticeDays { get; set; }
+        [DataMember] public string LastPracticeDate { get; set; }
+        [DataMember] public int Version { get; set; }
+        [DataMember] public Preferences Settings { get; set; }
+        [DataMember] public Session Active { get; set; }
+        [DataMember] public List<HistoryEntry> History { get; set; }
+        public static AppState New()
+        {
+            return new AppState { Version = 1, Settings = Preferences.Defaults(), History = new List<HistoryEntry>() };
+        }
+        public void Normalize()
+        {
+            if (Settings == null) Settings = Preferences.Defaults();
+            PracticeDays = Math.Max(0, Math.Min(100000, PracticeDays));
+            Settings.Normalize();
+            if (History == null) History = new List<HistoryEntry>();
+            if (Active != null)
+            {
+                if (Active.DurationSeconds < 1 || Active.DurationSeconds > 86400 || Active.StartedUtcTicks <= 0 || Active.EndsUtcTicks <= Active.StartedUtcTicks || Active.EndsUtcTicks > DateTime.MaxValue.Ticks)
+                    throw new SerializationException("The saved timer is invalid.");
+                if (Active.Mode != "apps") Active.Mode = "break";
+                if (Active.Apps == null) Active.Apps = new List<AppRule>();
+                Active.Apps = Active.Apps.Where(a => a != null && RuleSafety.IsAllowed(a.ProcessName)).ToList();
+            }
+        }
+    }
+
+    public static class RuleSafety
+    {
+        static readonly HashSet<string> Protected = new HashSet<string>(new[] {
+            "still", "still.tests", "system", "idle", "registry", "explorer", "taskmgr", "winlogon", "logonui", "consent", "dwm", "csrss", "svchost", "lsass", "services", "smss", "sihost", "fontdrvhost", "securityhealthsystray", "securityhealthservice", "sechealthui", "securityhealthhost", "mssense", "msmpeng"
+        }, StringComparer.OrdinalIgnoreCase);
+        public static string NormalizeName(string name)
+        {
+            name = System.IO.Path.GetFileName((name ?? "").Trim());
+            return name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? name.Substring(0, name.Length - 4) : name;
+        }
+        public static bool IsAllowed(string name)
+        {
+            if (String.IsNullOrWhiteSpace(name)) return false;
+            name = NormalizeName(name);
+            return name.Length > 0 && !Protected.Contains(name);
+        }
+        public static bool Matches(IEnumerable<AppRule> rules, string processName)
+        {
+            if (!IsAllowed(processName) || rules == null) return false;
+            string normalized = NormalizeName(processName);
+            return rules.Any(r => r != null && String.Equals(NormalizeName(r.ProcessName), normalized, StringComparison.OrdinalIgnoreCase));
+        }
+    }
+
+    public sealed class StateStore
+    {
+        public string DirectoryPath { get; private set; }
+        public string StatePath { get { return System.IO.Path.Combine(DirectoryPath, "state.json"); } }
+        public bool RecoveredBackup { get; private set; }
+        public StateStore(string directory) { DirectoryPath = directory; }
+        public AppState Load()
+        {
+            if (!File.Exists(StatePath)) return AppState.New();
+            try { return Read(StatePath); }
+            catch (Exception first)
+            {
+                if (File.Exists(StatePath + ".bak"))
+                {
+                    try { AppState state = Read(StatePath + ".bak"); RecoveredBackup = true; return state; }
+                    catch { }
+                }
+                throw new IOException("Still could not read its saved settings. Your existing data has been left in place.", first);
+            }
+        }
+        static AppState Read(string path)
+        {
+            using (var stream = File.OpenRead(path))
+            {
+                var state = (AppState)new DataContractJsonSerializer(typeof(AppState)).ReadObject(stream);
+                if (state == null) throw new SerializationException("Empty state.");
+                state.Normalize();
+                return state;
+            }
+        }
+        public void Save(AppState state)
+        {
+            Directory.CreateDirectory(DirectoryPath);
+            string temp = StatePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    new DataContractJsonSerializer(typeof(AppState)).WriteObject(stream, state);
+                    stream.Flush(true);
+                }
+                if (File.Exists(StatePath)) File.Replace(temp, StatePath, StatePath + ".bak", true);
+                else File.Move(temp, StatePath);
+            }
+            finally { if (File.Exists(temp)) File.Delete(temp); }
+        }
+    }
+
+    public sealed class SessionEngine
+    {
+        readonly StateStore store;
+        readonly Func<DateTime> clock;
+        readonly bool progression;
+        readonly Func<double> monotonic;
+        double lastPulse;
+        public const int DaysPerLevel = 5;
+        static readonly int[] Levels = { 10, 15, 20, 30, 45, 60 };
+        string Today { get { return clock().ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture); } }
+        public int LevelIndex { get { return Math.Min(Levels.Length - 1, Math.Max(0, State.PracticeDays - (State.LastPracticeDate == Today && State.PracticeDays > 0 ? 1 : 0)) / DaysPerLevel); } }
+        public int MinimumMinutes { get { return progression ? Levels[LevelIndex] : 1; } }
+        public string PracticeSummary { get { return "Level " + (LevelIndex + 1) + " of 6: " + MinimumMinutes + " min minimum  |  " + State.PracticeDays + " completed days" + (State.LastPracticeDate == Today ? "  |  Today complete" : "  |  Today still to do"); } }
+        public void ObservePresence()
+        {
+            double current = monotonic(), delta = current - lastPulse; lastPulse = current;
+            if (IsActive && delta > 0 && delta <= 2)
+                State.Active.ObservedSeconds = Math.Min(State.Active.DurationSeconds, State.Active.ObservedSeconds + delta);
+        }
+        public AppState State { get; private set; }
+        public SessionEngine(StateStore stateStore, Func<DateTime> utcClock, bool enforceProgression = true, Func<double> elapsedClock = null)
+        {
+            store = stateStore; clock = utcClock; State = store.Load();
+            progression = enforceProgression; monotonic = elapsedClock ?? delegate { return Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency; }; lastPulse = monotonic();
+        }
+        public bool IsActive { get { return State.Active != null; } }
+        public int RemainingSeconds { get { return IsActive ? State.Active.RemainingSeconds(clock()) : 0; } }
+        public void SaveSettings() { State.Settings.Normalize(); store.Save(State); }
+        public void Start(int seconds, string mode, string intention, IEnumerable<AppRule> rules)
+        {
+            if (IsActive) throw new InvalidOperationException("A timer is already running.");
+            if (seconds < 1 || seconds > 86400) throw new ArgumentOutOfRangeException("seconds");
+            if (progression && seconds < MinimumMinutes * 60) throw new InvalidOperationException("Your current level requires at least " + MinimumMinutes + " minutes. Shorter timers are unavailable.");
+            if (mode != "apps" && mode != "break") throw new ArgumentException("Unknown timer mode.");
+            var apps = (rules ?? new AppRule[0]).Where(a => a != null && RuleSafety.IsAllowed(a.ProcessName)).GroupBy(a => a.ProcessName, StringComparer.OrdinalIgnoreCase).Select(g => new AppRule { Name = g.First().Name, ProcessName = g.First().ProcessName, Path = g.First().Path }).ToList();
+            if (mode == "apps" && apps.Count == 0) throw new InvalidOperationException("Choose at least one distracting app first.");
+            DateTime now = clock().ToUniversalTime();
+            State.Active = new Session { Id = Guid.NewGuid().ToString("N"), StartedUtcTicks = now.Ticks, EndsUtcTicks = now.AddSeconds(seconds).Ticks, DurationSeconds = seconds, Mode = mode, Intention = (intention ?? "").Trim(), Apps = apps };
+            try { store.Save(State); }
+            catch { State.Active = null; throw; }
+            lastPulse = monotonic();
+        }
+        public bool ObserveExpiry()
+        {
+            if (!IsActive || !State.Active.Expired(clock())) return false;
+            Finish(true, ""); return true;
+        }
+        public void EndEarly(string reason)
+        {
+            if (!IsActive) return;
+            if (State.Active.Expired(clock())) { Finish(true, ""); return; }
+            if (String.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 8) throw new ArgumentException("Write a short reason before ending early.");
+            Finish(false, reason.Trim());
+        }
+        void Finish(bool completed, string reason)
+        {
+            Session session = State.Active;
+            if (session == null) return;
+            DateTime now = clock().ToUniversalTime();
+            int elapsed = completed ? session.DurationSeconds : Math.Max(0, Math.Min(session.DurationSeconds, (int)((now.Ticks - session.StartedUtcTicks) / TimeSpan.TicksPerSecond)));
+            var entry = new HistoryEntry { SessionId = session.Id, StartedUtcTicks = session.StartedUtcTicks, FinishedUtcTicks = completed ? session.EndsUtcTicks : now.Ticks, PlannedSeconds = session.DurationSeconds, ProtectedSeconds = elapsed, Mode = session.Mode, Intention = session.Intention, Completed = completed, ExitReason = reason };
+            int oldDays = State.PracticeDays; string oldDate = State.LastPracticeDate;
+            // Credit only observed runtime, never an expired deadline from a closed/sleeping app.
+            // A strictly later calendar date prevents duplicate days and backward-date farming.
+            if (progression && completed && session.ObservedSeconds >= MinimumMinutes * 60 - 1 &&
+                session.DurationSeconds >= MinimumMinutes * 60 && now.Ticks >= session.EndsUtcTicks &&
+                String.CompareOrdinal(Today, State.LastPracticeDate ?? "") > 0)
+            {
+                State.PracticeDays++; State.LastPracticeDate = Today; entry.EarnedDay = true;
+            }
+            bool added = !State.History.Any(h => h.SessionId == session.Id);
+            if (added) State.History.Insert(0, entry);
+            State.Active = null;
+            try { store.Save(State); }
+            catch { State.Active = session; State.PracticeDays = oldDays; State.LastPracticeDate = oldDate; if (added) State.History.Remove(entry); throw; }
+        }
+        public int ProtectedMinutesToday()
+        {
+            DateTime today = clock().ToLocalTime().Date;
+            return State.History.Where(h => new DateTime(h.FinishedUtcTicks, DateTimeKind.Utc).ToLocalTime().Date == today).Sum(h => h.ProtectedSeconds) / 60;
+        }
+        public static string FormatTime(int seconds)
+        {
+            seconds = Math.Max(0, seconds);
+            TimeSpan span = TimeSpan.FromSeconds(seconds);
+            return seconds >= 3600 ? ((int)span.TotalHours).ToString("00") + ":" + span.Minutes.ToString("00") + ":" + span.Seconds.ToString("00") : span.Minutes.ToString("00") + ":" + span.Seconds.ToString("00");
+        }
+    }
+}
