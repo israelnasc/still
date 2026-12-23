@@ -8,8 +8,8 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Still - Focus Timer")]
 [assembly: AssemblyDescription("Local Windows productivity timer with a Windows XP-style interface")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyFileVersion("1.0.1.0")]
 
 namespace Still
 {
@@ -18,6 +18,7 @@ namespace Still
         [STAThread]
         static int Main(string[] args)
         {
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
             Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
             bool smoke = args.Contains("--smoke-test"), background = args.Contains("--background");
             string directory = smoke ? Path.Combine(Path.GetTempPath(), "Still-smoke-" + Guid.NewGuid().ToString("N")) : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Still");
@@ -67,7 +68,8 @@ namespace Still
                 catch (Exception error)
                 {
                     if (smoke) { Directory.CreateDirectory(directory); File.WriteAllText(Path.Combine(directory, "startup-error.txt"), error.ToString()); return 2; }
-                    MessageBox.Show(error.Message + "\r\n\r\nStill did not change your saved timer data.", "Still - Could not start", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    try { Native.UpdateStartup(false, false); } catch { }
+                    MessageBox.Show(error.Message + "\r\n\r\nStill has closed and released its lock screens. Your saved data has been left in place.", "Still - Could not continue", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return 1;
                 }
                 finally { if (created) mutex.ReleaseMutex(); }

@@ -79,6 +79,7 @@ namespace Still
     [DataContract]
     public sealed class AppState
     {
+        public const int MaxHistoryEntries = 1000;
         [DataMember] public int PracticeDays { get; set; }
         [DataMember] public string LastPracticeDate { get; set; }
         [DataMember] public int Version { get; set; }
@@ -95,10 +96,15 @@ namespace Still
             PracticeDays = Math.Max(0, Math.Min(100000, PracticeDays));
             Settings.Normalize();
             if (History == null) History = new List<HistoryEntry>();
+            if (History.Any(h => h == null || h.StartedUtcTicks <= 0 || h.StartedUtcTicks > DateTime.MaxValue.Ticks || h.FinishedUtcTicks <= 0 || h.FinishedUtcTicks > DateTime.MaxValue.Ticks || h.PlannedSeconds < 1 || h.PlannedSeconds > 86400 || h.ProtectedSeconds < 0 || h.ProtectedSeconds > h.PlannedSeconds))
+                throw new SerializationException("The saved history is invalid.");
+            if (History.Count > MaxHistoryEntries) History = History.Take(MaxHistoryEntries).ToList();
             if (Active != null)
             {
-                if (Active.DurationSeconds < 1 || Active.DurationSeconds > 86400 || Active.StartedUtcTicks <= 0 || Active.EndsUtcTicks <= Active.StartedUtcTicks || Active.EndsUtcTicks > DateTime.MaxValue.Ticks)
+                if (Active.DurationSeconds < 1 || Active.DurationSeconds > 86400 || Active.StartedUtcTicks <= 0 || Active.StartedUtcTicks > DateTime.MaxValue.Ticks || Active.EndsUtcTicks <= Active.StartedUtcTicks || Active.EndsUtcTicks > DateTime.MaxValue.Ticks || Active.EndsUtcTicks - Active.StartedUtcTicks != (long)Active.DurationSeconds * TimeSpan.TicksPerSecond)
                     throw new SerializationException("The saved timer is invalid.");
+                if (Double.IsNaN(Active.ObservedSeconds) || Double.IsInfinity(Active.ObservedSeconds)) Active.ObservedSeconds = 0;
+                Active.ObservedSeconds = Math.Max(0, Math.Min(Active.DurationSeconds, Active.ObservedSeconds));
                 if (Active.Mode != "apps") Active.Mode = "break";
                 if (Active.Apps == null) Active.Apps = new List<AppRule>();
                 Active.Apps = Active.Apps.Where(a => a != null && RuleSafety.IsAllowed(a.ProcessName)).ToList();
@@ -138,7 +144,12 @@ namespace Still
         public StateStore(string directory) { DirectoryPath = directory; }
         public AppState Load()
         {
-            if (!File.Exists(StatePath)) return AppState.New();
+            if (!File.Exists(StatePath))
+            {
+                if (!File.Exists(StatePath + ".bak")) return AppState.New();
+                try { AppState recovered = Read(StatePath + ".bak"); RecoveredBackup = true; return recovered; }
+                catch (Exception error) { throw new IOException("Still could not read its backup. Existing data has been left in place.", error); }
+            }
             try { return Read(StatePath); }
             catch (Exception first)
             {
@@ -154,6 +165,7 @@ namespace Still
         {
             using (var stream = File.OpenRead(path))
             {
+                if (stream.Length > 4 * 1024 * 1024) throw new SerializationException("The saved state is too large.");
                 var state = (AppState)new DataContractJsonSerializer(typeof(AppState)).ReadObject(stream);
                 if (state == null) throw new SerializationException("Empty state.");
                 state.Normalize();
@@ -185,6 +197,14 @@ namespace Still
         readonly bool progression;
         readonly Func<double> monotonic;
         double lastPulse;
+        string countdownId;
+        double countdownAnchor;
+        int countdownRemaining;
+        void ResetCountdown()
+        {
+            countdownId = IsActive ? State.Active.Id : null;
+            countdownAnchor = monotonic(); countdownRemaining = IsActive ? State.Active.RemainingSeconds(clock()) : 0;
+        }
         public const int DaysPerLevel = 5;
         static readonly int[] Levels = { 10, 15, 20, 30, 45, 60 };
         string Today { get { return clock().ToLocalTime().ToString("yyyy-MM-dd", CultureInfo.InvariantCulture); } }
@@ -202,9 +222,19 @@ namespace Still
         {
             store = stateStore; clock = utcClock; State = store.Load();
             progression = enforceProgression; monotonic = elapsedClock ?? delegate { return Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency; }; lastPulse = monotonic();
+            ResetCountdown();
         }
         public bool IsActive { get { return State.Active != null; } }
-        public int RemainingSeconds { get { return IsActive ? State.Active.RemainingSeconds(clock()) : 0; } }
+        public int RemainingSeconds
+        {
+            get
+            {
+                if (!IsActive) return 0;
+                if (countdownId != State.Active.Id) ResetCountdown();
+                int elapsedRemaining = (int)Math.Max(0, Math.Ceiling(countdownRemaining - Math.Max(0, monotonic() - countdownAnchor)));
+                return Math.Min(State.Active.RemainingSeconds(clock()), elapsedRemaining);
+            }
+        }
         public void SaveSettings() { State.Settings.Normalize(); store.Save(State); }
         public void Start(int seconds, string mode, string intention, IEnumerable<AppRule> rules)
         {
@@ -219,16 +249,17 @@ namespace Still
             try { store.Save(State); }
             catch { State.Active = null; throw; }
             lastPulse = monotonic();
+            ResetCountdown();
         }
         public bool ObserveExpiry()
         {
-            if (!IsActive || !State.Active.Expired(clock())) return false;
+            if (!IsActive || RemainingSeconds > 0) return false;
             Finish(true, ""); return true;
         }
         public void EndEarly(string reason)
         {
             if (!IsActive) return;
-            if (State.Active.Expired(clock())) { Finish(true, ""); return; }
+            if (RemainingSeconds == 0) { Finish(true, ""); return; }
             if (String.IsNullOrWhiteSpace(reason) || reason.Trim().Length < 8) throw new ArgumentException("Write a short reason before ending early.");
             Finish(false, reason.Trim());
         }
@@ -249,10 +280,15 @@ namespace Still
                 State.PracticeDays++; State.LastPracticeDate = Today; entry.EarnedDay = true;
             }
             bool added = !State.History.Any(h => h.SessionId == session.Id);
-            if (added) State.History.Insert(0, entry);
+            List<HistoryEntry> oldHistory = State.History;
+            if (added)
+            {
+                State.History = oldHistory.Take(AppState.MaxHistoryEntries - 1).ToList();
+                State.History.Insert(0, entry);
+            }
             State.Active = null;
             try { store.Save(State); }
-            catch { State.Active = session; State.PracticeDays = oldDays; State.LastPracticeDate = oldDate; if (added) State.History.Remove(entry); throw; }
+            catch { State.Active = session; State.PracticeDays = oldDays; State.LastPracticeDate = oldDate; State.History = oldHistory; throw; }
         }
         public int ProtectedMinutesToday()
         {

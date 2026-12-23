@@ -37,16 +37,17 @@ namespace Still
         {
             if (testMode) return;
             string executable = Application.ExecutablePath;
+            string command = "\"" + executable + "\" --background";
             using (RegistryKey key = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
             {
                 string current = key.GetValue("Still", "") as string ?? "";
                 if (enabled)
                 {
-                    if (current.Length > 0 && current.IndexOf(executable, StringComparison.OrdinalIgnoreCase) < 0)
+                    if (current.Length > 0 && !String.Equals(current, command, StringComparison.OrdinalIgnoreCase))
                         throw new IOException("Another Still startup entry already exists.");
-                    key.SetValue("Still", "\"" + executable + "\" --background", RegistryValueKind.String);
+                    key.SetValue("Still", command, RegistryValueKind.String);
                 }
-                else if (current.IndexOf(executable, StringComparison.OrdinalIgnoreCase) >= 0) key.DeleteValue("Still", false);
+                else if (String.Equals(current, command, StringComparison.OrdinalIgnoreCase)) key.DeleteValue("Still", false);
             }
         }
         public static Icon AppIcon
@@ -59,7 +60,7 @@ namespace Still
                         if (stream != null) using (var icon = new Icon(stream, new System.Drawing.Size(48, 48))) return (Icon)icon.Clone();
                     return Icon.ExtractAssociatedIcon(Application.ExecutablePath);
                 }
-                catch { return SystemIcons.Application; }
+                catch { return (Icon)SystemIcons.Application.Clone(); }
             }
         }
     }

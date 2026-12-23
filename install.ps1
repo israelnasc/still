@@ -17,7 +17,7 @@ New-Item -ItemType Directory -Path $target -Force | Out-Null
 New-Item -ItemType Directory -Path $programs -Force | Out-Null
 Copy-Item -LiteralPath $binary -Destination $exe -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'still.ico') -Destination (Join-Path $target 'Still.ico') -Force
-foreach ($document in @('README.md','RESEARCH.md')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $document) -Destination (Join-Path $target $document) -Force }
+foreach ($document in @('README.md','RESEARCH.md','AUDIT.md')) { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $document) -Destination (Join-Path $target $document) -Force }
 if ((Get-FileHash -LiteralPath $binary).Hash -ne (Get-FileHash -LiteralPath $exe).Hash) { throw 'Installed binary verification failed.' }
 foreach ($link in $links) {
     $shortcut = $wsh.CreateShortcut($link)

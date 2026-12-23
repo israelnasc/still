@@ -24,7 +24,7 @@ namespace Still
         {
             session = active; remaining = remainingSeconds; preview = isPreview;
             StartPosition = FormStartPosition.Manual;
-            FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = !preview; BackColor = Color.FromArgb(90, 126, 220);
+            FormBorderStyle = FormBorderStyle.None; ShowInTaskbar = false; TopMost = !preview; BackColor = Color.FromArgb(90, 126, 220); AutoScroll = true;
             Font = Xp.Font(9, FontStyle.Regular); DoubleBuffered = true; KeyPreview = true;
             frame = new Panel { BackColor = Xp.Face, Size = new Size(680, 440) };
             frame.Paint += delegate(object sender, PaintEventArgs e) {
@@ -53,16 +53,16 @@ namespace Still
                 }
             }
             Resize += delegate { CenterFrame(); };
-            paintTimer.Interval = 250; paintTimer.Tick += delegate { RefreshCountdown(); };
+            paintTimer.Interval = 1000; paintTimer.Tick += delegate { RefreshCountdown(); };
             Shown += delegate { CenterFrame(); RefreshCountdown(); paintTimer.Start(); };
             FormClosing += delegate(object sender, FormClosingEventArgs e) { if (!allowClose && !preview && e.CloseReason == CloseReason.UserClosing) e.Cancel = true; };
             FormClosed += delegate { paintTimer.Dispose(); };
             RefreshCountdown();
         }
-        void CenterFrame() { frame.Location = new Point((ClientSize.Width - frame.Width) / 2, (ClientSize.Height - frame.Height) / 2); }
+        void CenterFrame() { frame.Location = new Point(Math.Max(0, (ClientSize.Width - frame.Width) / 2), Math.Max(0, (ClientSize.Height - frame.Height) / 2)); }
         protected override void OnPaintBackground(PaintEventArgs e)
         {
-            using (var b = new LinearGradientBrush(ClientRectangle, Color.FromArgb(67, 99, 188), Color.FromArgb(109, 150, 234), LinearGradientMode.Vertical)) e.Graphics.FillRectangle(b, ClientRectangle);
+            using (var b = new LinearGradientBrush(ClientRectangle, Xp.Dark ? Color.FromArgb(17, 28, 49) : Color.FromArgb(67, 99, 188), Xp.Dark ? Color.FromArgb(31, 48, 78) : Color.FromArgb(109, 150, 234), LinearGradientMode.Vertical)) e.Graphics.FillRectangle(b, ClientRectangle);
             using (var p = new Pen(Color.FromArgb(190, 215, 255))) { e.Graphics.DrawLine(p, 0, 78, Width, 78); e.Graphics.DrawLine(p, 0, Height - 68, Width, Height - 68); }
         }
         public void RefreshCountdown()

@@ -53,3 +53,11 @@ The icon is already included. Regenerating it with `make-icon.py` is optional an
 Run `artifacts\build\Still.Tests.exe artifacts\core-tests` for timer, storage, and progression checks. Run `artifacts\build\Still.IntegrationTests.exe artifacts\integration-tests` for off-screen selected-program and multi-display enforcement checks. These tests use isolated state and do not start a real PC lock.
 
 The `--smoke-test --data-dir <isolated-folder> --screenshots <output-folder>` option renders off-screen UI checks with isolated state. It does not disable the production progression rules or change normal user state.
+
+## Safety and performance
+
+See [AUDIT.md](AUDIT.md) for the code review, measured resource use, tests, and remaining limits. The app runs with your normal Windows privileges, has no network client, and leaves Windows security controls accessible. It is not digitally signed or independently certified.
+
+History keeps the most recent 1,000 sessions; lifetime practice progress is stored separately. Corrupt settings are checked before overlays are created. Unexpected UI errors release the overlays and stop automatic startup for that failed run. A monotonic elapsed-time limit prevents a backward system-clock adjustment from indefinitely prolonging a running timer.
+
+To check UI-error cleanup in isolation, run `artifacts\build\Still.IntegrationTests.exe --crash-probe artifacts\crash-test`. Like the other tests, this uses off-screen passive windows and never locks your real desktop.

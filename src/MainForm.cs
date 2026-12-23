@@ -29,19 +29,20 @@ namespace Still
         readonly XpButton startButton, returnButton, clearHistory;
         readonly DataGridView history = new DataGridView();
         readonly NotifyIcon tray = new NotifyIcon();
+        readonly PictureBox bannerPicture = new PictureBox();
         readonly Timer timer = new Timer();
         readonly LockManager locks;
         ToolStripMenuItem trayEnd;
-        bool initialized, exiting, storageWarning;
+        bool initialized, exiting, storageWarning, resourcesDisposed;
         int ticks;
 
-        public MainForm(SessionEngine engine, bool isTest, bool startInBackground)
+        public MainForm(SessionEngine engine, bool isTest, bool startInBackground, Func<MainForm, LockManager> lockFactory = null)
         {
             Engine = engine; testMode = isTest; background = startInBackground; Xp.Dark = engine.State.Settings.DarkMode;
             Text = "Still - Focus Timer"; ClientSize = new Size(900, 690); AllowMaximize = false;
             MaximizeBox = false; Font = Xp.Font(9, FontStyle.Regular);
             Panel banner = new Panel { BackColor = Color.White }; banner.SetBounds(4, 34, 892, 78); Controls.Add(banner);
-            PictureBox picture = new PictureBox { Image = Native.AppIcon.ToBitmap(), SizeMode = PictureBoxSizeMode.CenterImage }; picture.SetBounds(21, 14, 54, 48); banner.Controls.Add(picture);
+            PictureBox picture = bannerPicture; using (Icon logo = Native.AppIcon) picture.Image = logo.ToBitmap(); picture.SizeMode = PictureBoxSizeMode.CenterImage; picture.SetBounds(21, 14, 54, 48); banner.Controls.Add(picture);
             Label name = Xp.Label("Still", 19, FontStyle.Bold); name.ForeColor = Xp.Navy; name.SetBounds(92, 10, 730, 35); banner.Controls.Add(name);
             Label subtitle = Xp.Label("Focus timer", 9, FontStyle.Regular); subtitle.SetBounds(94, 49, 500, 24); banner.Controls.Add(subtitle);
             dark.Text = "Dark"; dark.AccessibleName = "Dark theme"; dark.SetBounds(710, 24, 90, 28); banner.Controls.Add(dark);
@@ -113,13 +114,13 @@ namespace Still
             Label rules = Xp.Label("One full session earns one day. Extra sessions cannot earn extra days.\r\nThe minimum rises the day after you finish five days at a level.\r\nMissed days pause progress. Ending early earns no day.\r\nClosed-app and sleep time can finish a timer, but cannot earn practice credit.\r\nBoth timer modes count. Choose the programs that actually distract you.", 9, FontStyle.Regular); rules.SetBounds(28, 301, 790, 102); planPage.Controls.Add(rules);
             Label evidence = Xp.Label("This schedule is a practical design choice, not a clinically proven dose.\r\nResearch supports planning, clear goals and reducing distractions. See RESEARCH.md.", 8.25f, FontStyle.Regular); evidence.ForeColor = Xp.Muted; evidence.SetBounds(28, 421, 790, 42); planPage.Controls.Add(evidence);
             modeHint.Visible = false; explain.Visible = false; startupHint.Visible = false; previewHint.Visible = false; rules.Visible = false; evidence.Visible = false;
-            about.Text = "Still 1.0";
+            about.Text = "Still 1.0.1";
 
             status = Xp.Label("Ready.", 8.25f, FontStyle.Regular); status.BorderStyle = BorderStyle.Fixed3D; status.SetBounds(8, 652, 884, 27); status.TextAlign = ContentAlignment.MiddleLeft; Controls.Add(status);
             ContextMenuStrip menu = new ContextMenuStrip { Font = Xp.Font(9, FontStyle.Regular), BackColor = Xp.Face, Renderer = new ToolStripSystemRenderer() }; menu.Items.Add("Show timer", null, delegate { ShowDashboard(); });
             trayEnd = (ToolStripMenuItem)menu.Items.Add("End timer early...", null, delegate { ShowDashboard(); EndEarly(this); }); menu.Items.Add(new ToolStripSeparator()); menu.Items.Add("Exit", null, ExitApp);
             tray.Icon = Native.AppIcon; tray.Text = "Still - Focus Timer"; tray.ContextMenuStrip = menu; tray.Visible = !testMode; tray.DoubleClick += delegate { ShowDashboard(); };
-            locks = new LockManager(this);
+            locks = lockFactory == null ? new LockManager(this) : lockFactory(this);
             Preferences prefs = Engine.State.Settings;
             SetDuration(prefs.Minutes); entire.Checked = prefs.Mode != "apps"; selected.Checked = prefs.Mode == "apps"; intention.Text = prefs.Intention; resume.Checked = prefs.ResumeAtSignIn; sound.Checked = prefs.PlaySound; dark.Checked = prefs.DarkMode;
             dark.CheckedChanged += delegate(object sender, EventArgs e) { if (!initialized) return; ApplyTheme(); SaveOptions(sender, e); };
@@ -135,7 +136,20 @@ namespace Still
                 if (background && !testMode) { Hide(); if (Engine.IsActive && Engine.State.Active.Mode == "break") locks.ShowAll(); }
             };
             FormClosing += HandleClosing;
-            FormClosed += delegate { timer.Dispose(); locks.Dispose(); tray.Visible = false; tray.Dispose(); picture.Image.Dispose(); };
+        }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && !resourcesDisposed)
+            {
+                resourcesDisposed = true;
+                timer.Stop(); timer.Dispose();
+                if (locks != null) locks.Dispose();
+                tray.Visible = false;
+                Icon icon = tray.Icon; ContextMenuStrip menu = tray.ContextMenuStrip;
+                tray.Dispose(); if (icon != null) icon.Dispose(); if (menu != null) menu.Dispose();
+                if (bannerPicture.Image != null) { bannerPicture.Image.Dispose(); bannerPicture.Image = null; }
+            }
+            base.Dispose(disposing);
         }
         static GroupBox Group(string text, int x, int y, int width, int height, Control parent)
         {
@@ -246,6 +260,8 @@ namespace Still
         void RefreshSession()
         {
             bool active = Engine.IsActive;
+            timer.Interval = active ? 250 : 1000;
+            if (!active) storageWarning = false;
             configure.Visible = !active; activePanel.Visible = active;
             if (active)
             {

@@ -134,7 +134,7 @@ namespace Still
     internal sealed class XpProgress : Control
     {
         double fraction;
-        public double Fraction { get { return fraction; } set { fraction = Math.Max(0, Math.Min(1, value)); Invalidate(); } }
+        public double Fraction { get { return fraction; } set { double next = Math.Max(0, Math.Min(1, value)); if (Math.Abs(next - fraction) < 0.00001) return; fraction = next; Invalidate(); } }
         public XpProgress() { SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true); Height = 24; }
         protected override void OnPaint(PaintEventArgs e)
         {
@@ -183,6 +183,7 @@ namespace Still
 
     internal class XpForm : Form
     {
+        readonly Icon ownedIcon;
         public bool AllowMinimize = true;
         public bool AllowMaximize = true;
         bool hotClose;
@@ -190,10 +191,16 @@ namespace Still
         {
             FormBorderStyle = FormBorderStyle.None; BackColor = Xp.Face; Font = Xp.Font(9, FontStyle.Regular);
             Padding = new Padding(4, 34, 4, 4); StartPosition = FormStartPosition.CenterScreen;
-            Icon = Native.AppIcon;
+            ownedIcon = Native.AppIcon; Icon = ownedIcon;
             SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer, true);
         }
         protected override void OnShown(EventArgs e) { Xp.Apply(this); base.OnShown(e); }
+        protected override void Dispose(bool disposing)
+        {
+            bool release = disposing && !IsDisposed;
+            base.Dispose(disposing);
+            if (release && ownedIcon != null) ownedIcon.Dispose();
+        }
         Rectangle CloseRectangle { get { return new Rectangle(Width - 31, 5, 24, 24); } }
         Rectangle MaxRectangle { get { return new Rectangle(Width - 58, 5, 24, 24); } }
         Rectangle MinRectangle { get { return new Rectangle(Width - (AllowMaximize ? 85 : 58), 5, 24, 24); } }
